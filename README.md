@@ -217,15 +217,22 @@ A função `insertBuiltIns`, em `symtab.c`, coloca estes nomes na tabela global 
 | `lcdshow` | `void lcdshow(modo, id, pid)` | Monta `{pid[3:0], id[9:0], modo[7:0]}` e grava em 4091 (`display_ctx`). |
 | `lcdack` | `int lcdack()` | Lê 4091 e devolve o bit 27 (confirmação do KEY[1]). |
 | `lcdsel` | `int lcdsel()` | Lê 4091 e devolve os bits 26:22 (índice do menu). |
-| `runat` | `void runat(addr)` | Desvia para `addr` e volta no `HLT` armado. |
+| `dispatch` | `void dispatch()` | Roda o contexto de usuário em 1024–1041 até a próxima trap. |
 | `mem_read` | `int mem_read(addr)` | `lw` com o endereço num registrador. |
 | `mem_write` | `void mem_write(addr, valor)` | `sw` com o endereço num registrador. |
 
 Os três intrínsecos do HD fazem `SW` do setor em 4093, do endereço em 4094 e do comando em 4092, depois leem `hd_status` (4095) em laço enquanto ele for 1 (busy). O retorno é 0 quando terminou (done) e 1 em erro ou idle: o idle só aparece se um início se perdesse, e assim o kernel não fica preso no laço. O valor sai do bit 1 de `status + 3`, sem desvio a mais.
 
-`IN` e `OUT` passam sempre por `$v0`, que só guarda valor entre a instrução que o escreve e a cópia seguinte. Na fase 2 do SO, o `IN` e o `OUT` de usuário viram trap, e o kernel entrega e lê o valor na posição de `$v0` do contexto.
+`IN` e `OUT` passam sempre por `$v0`, que só guarda valor entre a instrução que o escreve e a cópia seguinte. Em modo usuário, o `IN` e o `OUT` viram trap, e o kernel entrega e lê o valor na posição de `$v0` do contexto (1025).
 
-`runat` não é `jal`. Grava `$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp`, `$ra`, `$hi` e `$lo` em 1043–1059, faz `SW` do endereço em 4088 (o hardware guarda PC+1 e desvia) e, na volta, restaura os 17 registradores com `LW` a partir de `lw $v0,1043`. O hardware só aceita destino entre 3072 e 3839.
+`dispatch()` grava os 17 registradores do kernel (`$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp`, `$ra`, `$hi` e `$lo`) em 1043–1059, faz `jal _resume` e, na volta, restaura os 17 com `LW`. Quando o programa usa `dispatch()`, o compilador emite logo depois de `j main` as duas rotinas abaixo. Com o NOP de tamanho na palavra 0, `_trap` começa na palavra 3, o vetor fixo das traps.
+
+| Rotina | Palavras | Faz |
+|--------|----------|-----|
+| `_trap` | 3–23 | Grava os 17 registradores do usuário em 1025–1041 e o `epc` (4088) em 1024, e salta para o endereço em 1042. |
+| `_resume` | 24–44 | Grava `$ra` em 1042, carrega os 17 registradores de 1025–1041 e escreve o PC de 1024 em 4088, o que desce para usuário. Um `HLT` final só executa se esse PC estiver fora da folha. |
+
+As rotinas usam `$1` como rascunho, registrador que o compilador nunca aloca.
 
 ---
 
@@ -241,7 +248,7 @@ A linha de comando aceita o alvo padrão e `--target=os-user`. Outro valor de `-
 | `BEQ`/`BNE` | relativos | relativos, sem ajuste |
 | Tamanho | até o limite de 26 bits | recusa mais de 768 palavras (três setores) |
 | Dados | sem limite | recusa `dataUsed > 640`: 768 menos 128 de pilha (`analyze.c`) |
-| HD, LCD, `runat`, `mem_read`, `mem_write` | aceitos | erro de semântica |
+| HD, LCD, `dispatch`, `mem_read`, `mem_write` | aceitos | erro de semântica |
 | Uso | `exemplos/`, `testes/` e o kernel `so.cms` | trios a partir de `1 + 3×posição` em `hd_image.txt` |
 
 Nos dois alvos o encoder:
@@ -251,7 +258,7 @@ Nos dois alvos o encoder:
 - desloca os labels em 1 por causa do NOP, de modo que `J`/`JAL` apontam para o endereço final;
 - monta imediatos F2 de 14 bits (−8192 a 8191), registradores em campos de 6 bits e PC que avança uma palavra por instrução.
 
-O kernel em `so/src/so.txt` sai do alvo padrão e também começa com o NOP de tamanho (`NOP 903`) e termina em `HLT`.
+O kernel em `so/src/so.txt` sai do alvo padrão e também começa com o NOP de tamanho (`NOP 1034`) e termina em `HLT`.
 
 Os parâmetros e locais vivem no frame da função: `0($fp)` guarda o `$fp` anterior, `1($fp)` o `$ra`, os parâmetros ficam em offsets positivos (o último em `2($fp)`) e os locais em offsets negativos. Só as globais usam `$gp`.
 
@@ -274,7 +281,7 @@ Os parâmetros e locais vivem no frame da função: `0($fp)` guarda o `$fp` ante
 | `File XYZ not found` | Caminho/arquivo não existe; verifique se está na pasta correta ou use extensão `.cms`. |
 | `Invalid Call. It was not declared` | A função chamada não foi definida antes da chamada. `input`, `output` e os intrínsecos já são built-ins. |
 | `Invalid Declaration. Already declared.` | Nome repetido no escopo, ou declaração de um built-in como `output`. Remova a declaração. |
-| `os-user nao pode chamar HD, LCD, runat nem mem_read/mem_write` | Esses intrínsecos são do kernel; compile sem `--target=os-user`. |
+| `os-user nao pode chamar HD, LCD, dispatch nem mem_read/mem_write` | Esses intrínsecos são do kernel; compile sem `--target=os-user`. |
 | `[encoder] os-user excede 768 palavras` | O programa não cabe em três setores. |
 | `os-user: dados estaticos ocupam N palavras; o limite e 640` | Os dados mais a margem de pilha não cabem na janela 1536–2303. |
 | `alvo desconhecido: --target=...` | Só existe `--target=os-user`. |

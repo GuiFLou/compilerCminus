@@ -30,6 +30,11 @@ static const char *T[] = {
 #define HD_STATUS_BUSY 1
 #define DISP_CTX 4091
 #define PC_LOAD   4088
+/* Contexto do usuário: PC em 1024, registradores em 1025–1041. O _trap
+ * volta para o endereço em 1042; o dispatch guarda o kernel em 1043–1059. */
+#define UCTX_PC   1024
+#define UCTX_V0   1025
+#define KRET      1042
 #define KCTX_V0   1043
 #define USER_GP   1536
 #define USER_SP   2303
@@ -399,24 +404,56 @@ static void emitHdTransfer(FILE *o, const char *sectorReg, const char *addrReg,
     fprintf(o, "    andi %s,%s,1\n", dst, dst);
 }
 
-/* runat(addr) não é jal: a chamada em C apagaria $ra e os $t antes do
- * primeiro SW. O SW em 4088 grava PC+1, que é o primeiro LW da volta. */
-static void emitRunat(FILE *o, const char *addrReg)
+static const char *ctxRegs[] = {
+    "$v0",
+    "$t0", "$t1", "$t2", "$t3", "$t4",
+    "$t5", "$t6", "$t7", "$t8", "$t9",
+    "$gp", "$sp", "$fp", "$ra",
+    "$hi", "$lo"
+};
+#define NCTX 17
+
+/* O hardware desvia toda trap para a palavra 3, logo após o j main. $1 é o
+ * único registrador livre: o programa de usuário nunca o usa. */
+static void emitTrapRoutine(FILE *o)
 {
-    static const char *saved[] = {
-        "$v0",
-        "$t0", "$t1", "$t2", "$t3", "$t4",
-        "$t5", "$t6", "$t7", "$t8", "$t9",
-        "$gp", "$sp", "$fp", "$ra",
-        "$hi", "$lo"
-    };
     int i;
 
-    for (i = 0; i < 17; i++)
-        fprintf(o, "    sw   %s,%d($zero)\n", saved[i], KCTX_V0 + i);
-    fprintf(o, "    sw   %s,%d($zero)\n", addrReg, PC_LOAD);
-    for (i = 0; i < 17; i++)
-        fprintf(o, "    lw   %s,%d($zero)\n", saved[i], KCTX_V0 + i);
+    fprintf(o, "_trap:\n");
+    for (i = 0; i < NCTX; i++)
+        fprintf(o, "    sw   %s,%d($zero)\n", ctxRegs[i], UCTX_V0 + i);
+    fprintf(o, "    lw   $1,%d($zero)\n", PC_LOAD);
+    fprintf(o, "    sw   $1,%d($zero)\n", UCTX_PC);
+    fprintf(o, "    lw   $1,%d($zero)\n", KRET);
+    fprintf(o, "    jr   $1\n");
+    fprintf(o, "_resume:\n");
+    fprintf(o, "    sw   $ra,%d($zero)\n", KRET);
+    for (i = 0; i < NCTX; i++)
+        fprintf(o, "    lw   %s,%d($zero)\n", ctxRegs[i], UCTX_V0 + i);
+    fprintf(o, "    lw   $1,%d($zero)\n", UCTX_PC);
+    fprintf(o, "    sw   $1,%d($zero)\n", PC_LOAD);
+    /* Só chega aqui se o PC salvo não estiver na folha. */
+    fprintf(o, "    hlt\n");
+}
+
+/* _resume troca todos os registradores, então o kernel inteiro é guardado. */
+static void emitDispatch(FILE *o)
+{
+    int i;
+
+    for (i = 0; i < NCTX; i++)
+        fprintf(o, "    sw   %s,%d($zero)\n", ctxRegs[i], KCTX_V0 + i);
+    fprintf(o, "    jal  _resume\n");
+    for (i = 0; i < NCTX; i++)
+        fprintf(o, "    lw   %s,%d($zero)\n", ctxRegs[i], KCTX_V0 + i);
+}
+
+static int usesDispatch(const Quadruple *q)
+{
+    for (; q; q = q->next)
+        if (!strcmp(q->op, "DISPATCH"))
+            return 1;
+    return 0;
 }
 
 /* Parâmetro-vetor: carrega o ponteiro. Local: $fp+off. Global: $gp+memloc. */
@@ -650,6 +687,8 @@ void asmGen(Quadruple *q, const char *asmFile)
         fprintf(o, "    addi $sp,$zero,%d\n", STACK_TOP);
     }
     fprintf(o, "    j    main\n");
+    if (usesDispatch(q))
+        emitTrapRoutine(o);
 
     scanTemps(q);
     for (quadIndex = 0; q; q = q->next, quadIndex++) {
@@ -860,8 +899,8 @@ void asmGen(Quadruple *q, const char *asmFile)
             fprintf(o, "    lw   %s,0(%s)\n", rd, r1);
         else if (!strcmp(op, "MEMWRITE"))
             fprintf(o, "    sw   %s,0(%s)\n", r2, r1);
-        else if (!strcmp(op, "RUNAT"))
-            emitRunat(o, r1);
+        else if (!strcmp(op, "DISPATCH"))
+            emitDispatch(o);
 
         else if (!strcmp(op, "RET")) {
             emitFunctionExit(o, strcmp(q->arg1, "-") ? r1 : NULL);

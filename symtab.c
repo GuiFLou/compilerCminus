@@ -58,8 +58,8 @@ static void insertBuiltIns(void) {
     st_insert("lcdshow", 0, location++, "global", "function", "void(int,int,int)");
     st_insert("lcdack", 0, location++, "global", "function", "integer");
     st_insert("lcdsel", 0, location++, "global", "function", "integer");
-    /* void runat(int) — snapshot em linha reta e SW em 4088. Não é jal. */
-    st_insert("runat", 0, location++, "global", "function", "void(int)");
+    /* void dispatch() — roda o contexto em 1024–1041 até a próxima trap. */
+    st_insert("dispatch", 0, location++, "global", "function", "void");
     /* int mem_read(int) — lw com endereço absoluto no registrador. */
     st_insert("mem_read", 0, location++, "global", "function", "integer(int)");
     /* void mem_write(int, int) — sw com endereço absoluto no registrador. */

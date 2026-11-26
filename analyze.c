@@ -61,9 +61,9 @@ static int isLcdBuiltin(const char *name)
                     !strcmp(name, "lcdsel"));
 }
 
-static int isRunatBuiltin(const char *name)
+static int isDispatchBuiltin(const char *name)
 {
-    return name && !strcmp(name, "runat");
+    return name && !strcmp(name, "dispatch");
 }
 
 static int isMemReadBuiltin(const char *name)
@@ -140,15 +140,15 @@ static void insertNode(TreeNode *t)
                           (char *)expTypeName(t->type));
                 if (targetOsUser &&
                     (isHdBuiltin(t->attr.name) || isLcdBuiltin(t->attr.name) ||
-                     isRunatBuiltin(t->attr.name) || isMemReadBuiltin(t->attr.name) ||
+                     isDispatchBuiltin(t->attr.name) || isMemReadBuiltin(t->attr.name) ||
                      isMemWriteBuiltin(t->attr.name)))
-                    typeError(t, "os-user nao pode chamar HD, LCD, runat nem mem_read/mem_write");
+                    typeError(t, "os-user nao pode chamar HD, LCD, dispatch nem mem_read/mem_write");
                 if (isHdBuiltin(t->attr.name) && countSiblings(t->child[0]) != 2)
                     typeError(t, "loadHD/storeHD/loadROM expects two integer arguments");
                 if (!strcmp(t->attr.name, "lcdshow") && countSiblings(t->child[0]) != 3)
                     typeError(t, "lcdshow expects mode, id and pid");
-                if (isRunatBuiltin(t->attr.name) && countSiblings(t->child[0]) != 1)
-                    typeError(t, "runat expects one integer argument");
+                if (isDispatchBuiltin(t->attr.name) && countSiblings(t->child[0]) != 0)
+                    typeError(t, "dispatch expects no arguments");
                 if (isMemReadBuiltin(t->attr.name) && countSiblings(t->child[0]) != 1)
                     typeError(t, "mem_read expects one integer argument");
                 if (isMemWriteBuiltin(t->attr.name) && countSiblings(t->child[0]) != 2)

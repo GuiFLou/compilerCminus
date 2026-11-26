@@ -86,9 +86,9 @@ static int isLcdBuiltin(const char *name)
                     !strcmp(name, "lcdsel"));
 }
 
-static int isRunatBuiltin(const char *name)
+static int isDispatchBuiltin(const char *name)
 {
-    return name && !strcmp(name, "runat");
+    return name && !strcmp(name, "dispatch");
 }
 
 static int isMemReadBuiltin(const char *name)
@@ -139,11 +139,10 @@ static char *genLcdCall(TreeNode *t)
     return dst;
 }
 
-/* void runat(addr). Quad própria: o asmgen emite os SW/LW, sem jal. */
-static char *genRunatCall(TreeNode *t)
+/* void dispatch(). Quad própria: o asmgen guarda o kernel e chama _resume. */
+static char *genDispatchCall(void)
 {
-    char *addr = genCallArg(t->child[0]);
-    emit("RUNAT", addr, "-", "-");
+    emit("DISPATCH", "-", "-", "-");
     return "";
 }
 
@@ -178,8 +177,8 @@ static char *genExp(TreeNode *t)
         else if (isLcdBuiltin(t->attr.name)) {
             return genLcdCall(t);
         }
-        else if (isRunatBuiltin(t->attr.name)) {
-            return genRunatCall(t);
+        else if (isDispatchBuiltin(t->attr.name)) {
+            return genDispatchCall();
         }
         else if (isMemReadBuiltin(t->attr.name)) {
             return genMemRead(t);
@@ -373,8 +372,8 @@ static void genStmt(TreeNode *t)
             else if (isLcdBuiltin(t->attr.name)) {
                 genLcdCall(t);
             }
-            else if (isRunatBuiltin(t->attr.name)) {
-                genRunatCall(t);
+            else if (isDispatchBuiltin(t->attr.name)) {
+                genDispatchCall();
             }
             else if (isMemReadBuiltin(t->attr.name)) {
                 genMemRead(t);
