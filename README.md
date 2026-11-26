@@ -132,11 +132,11 @@ O processador começa pela IMEM carregada de `processador/so.txt`, que é o kern
 ./reset_tests.sh --compile               # recompila o compilador e os exemplos
 ./reset_tests.sh --compile fatorial gcd  # somente programas selecionados
 ./reset_tests.sh --no-test               # somente remove arquivos antigos
-./reset_tests.sh --target=os-user        # grava os dez setores 20–29 do HD
-./reset_tests.sh --target=os-user sort   # grava só o setor 29
+./reset_tests.sh --target=os-user        # grava os dez trios do HD
+./reset_tests.sh --target=os-user sort   # grava só o trio do sort (LBA 28)
 ```
 
-Com `--target=os-user`, cada programa é compilado numa pasta temporária e o binário substitui o setor correspondente de `../processador/hd_image.txt` (área 20, busca 21, fatorial 22, fibonacci 23, gcd 24, média 25, primo 26, potência 27, dígitos 28, sort 29); o resto do setor vira zero e os outros setores não mudam. `exemplos/` não é alterada. Um `.cms` sem setor fica para a gestão de arquivos. `--no-test` não pode ser combinado com `--target=os-user`. Os nomes dos programas devem ser informados sem a pasta e sem a extensão `.cms`.
+Com `--target=os-user`, cada programa é compilado numa pasta temporária e o binário substitui o trio correspondente de `../processador/hd_image.txt`, a partir do LBA `1 + 3×posição` (área 1, busca 4, fatorial 7, fibonacci 10, gcd 13, média 16, primo 19, potência 22, dígitos 25, sort 28), e as janelas 31–60 voltam a zero; o resto do trio vira zero e os outros setores não mudam. `exemplos/` não é alterada. Um `.cms` sem setor fica para a gestão de arquivos. `--no-test` não pode ser combinado com `--target=os-user`. Os nomes dos programas devem ser informados sem a pasta e sem a extensão `.cms`.
 
 ---
 
@@ -144,7 +144,7 @@ Com `--target=os-user`, cada programa é compilado numa pasta temporária e o bi
 
 ```
 ├── analyze.{c,h}     # semântica e restrições do os-user
-├── asmgen.{c,h}      # IR → ASM (frames, intrínsecos HD/LCD/runat)
+├── asmgen.{c,h}      # IR → ASM (frames, alocação dos $t, intrínsecos)
 ├── encoder.{c,h}     # ASM → binário (NOP de tamanho, HLT, base 3072)
 ├── cgen.{c,h}        # quádruplas; chama asmgen e encoder
 ├── symtab.{c,h}      # tabela de símbolos e built-ins (insertBuiltIns)
@@ -152,12 +152,30 @@ Com `--target=os-user`, cada programa é compilado numa pasta temporária e o bi
 ├── Parser.y / Scanner.l   (+ Parser.tab.c/h e lex.yy.c gerados)
 ├── main.c            # CLI (--txt, --target=os-user)
 ├── Makefile
-├── reset_tests.sh    # regenera exemplos/ ou grava os setores 20–29 do HD
-└── exemplos/
-    └── *.cms         # os dez programas (+ .tm, .s, .txt gerados)
+├── reset_tests.sh    # regenera exemplos/ ou grava os trios do HD
+├── exemplos/
+│   └── *.cms         # os dez programas (+ .tm, .s, .txt gerados)
+└── testes/
+    └── *.cms         # provas de chamada, recursão, vetor e mem_write
 ```
 
-Não há suíte de testes automatizada neste diretório. Os testes de integração ficam no processador (`tb_*.v`).
+Os testes de integração ficam no processador (`tb_*.v`). `testes/` guarda programas do alvo padrão que o `tb_rom` do processador roda como ROM solta, com as entradas e as saídas esperadas na linha de comando:
+
+| Programa | Entradas | Saídas |
+|----------|----------|--------|
+| `fat_rec` | 5 | 120 |
+| `chamadas` | — | 32, 26, 13 |
+| `vetor` | — | 12, 2, 4, 38 |
+| `memoria` | 1, 2, 3 | 12, 4 |
+
+```bash
+./compilador --txt testes/fat_rec.cms
+cd ../processador
+iverilog -o /tmp/tb_rom -P 'tb_rom.ROM="../compilador/testes/fat_rec.txt"' tb_rom.v \
+  Processador_GUI_MIPS.v alu.v bin32_to_bcd7.v control_unit.v data_ram.v debounce.v \
+  divisor_freq.v hd_sim.v hex7seg.v inst_mem_rw.v lcd_controller.v regfile64.v sign_extend.v
+vvp -n /tmp/tb_rom +IN0=5 +OUT0=120 +NOUT=1
+```
 
 ---
 
@@ -191,8 +209,8 @@ A função `insertBuiltIns`, em `symtab.c`, coloca estes nomes na tabela global 
 
 | Nome | Assinatura | Código gerado |
 |------|------------|---------------|
-| `input` | `int input()` | `IN` no temporário de destino. |
-| `output` | `void output(int)` | `OUT` do valor. |
+| `input` | `int input()` | `in $v0` e cópia para o temporário. |
+| `output` | `void output(int)` | Cópia para `$v0` e `out $v0`. |
 | `loadHD` | `int loadHD(setor, addr)` | HD → RAM (`hd_cmd` 1). |
 | `loadROM` | `int loadROM(setor, addr)` | HD → IMEM (`hd_cmd` 2). |
 | `storeHD` | `int storeHD(setor, addr)` | RAM → HD (`hd_cmd` 3). |
@@ -200,10 +218,14 @@ A função `insertBuiltIns`, em `symtab.c`, coloca estes nomes na tabela global 
 | `lcdack` | `int lcdack()` | Lê 4091 e devolve o bit 27 (confirmação do KEY[1]). |
 | `lcdsel` | `int lcdsel()` | Lê 4091 e devolve os bits 26:22 (índice do menu). |
 | `runat` | `void runat(addr)` | Desvia para `addr` e volta no `HLT` armado. |
+| `mem_read` | `int mem_read(addr)` | `lw` com o endereço num registrador. |
+| `mem_write` | `void mem_write(addr, valor)` | `sw` com o endereço num registrador. |
 
 Os três intrínsecos do HD fazem `SW` do setor em 4093, do endereço em 4094 e do comando em 4092, depois leem `hd_status` (4095) em laço enquanto ele for 1 (busy). O retorno é 0 quando terminou (done) e 1 em erro ou idle: o idle só aparece se um início se perdesse, e assim o kernel não fica preso no laço. O valor sai do bit 1 de `status + 3`, sem desvio a mais.
 
-`runat` não é `jal`. Grava `$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp` e `$ra` em 1043–1057, faz `SW` do endereço em 4088 (o hardware guarda PC+1 e desvia) e, na volta, restaura os 15 registradores com `LW` a partir de `lw $v0,1043`. `$hi` e `$lo` ficam de fora. O hardware só aceita destino entre 3072 e 3839.
+`IN` e `OUT` passam sempre por `$v0`, que só guarda valor entre a instrução que o escreve e a cópia seguinte. Na fase 2 do SO, o `IN` e o `OUT` de usuário viram trap, e o kernel entrega e lê o valor na posição de `$v0` do contexto.
+
+`runat` não é `jal`. Grava `$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp`, `$ra`, `$hi` e `$lo` em 1043–1059, faz `SW` do endereço em 4088 (o hardware guarda PC+1 e desvia) e, na volta, restaura os 17 registradores com `LW` a partir de `lw $v0,1043`. O hardware só aceita destino entre 3072 e 3839.
 
 ---
 
@@ -213,14 +235,14 @@ A linha de comando aceita o alvo padrão e `--target=os-user`. Outro valor de `-
 
 | | Alvo padrão | `--target=os-user` |
 |--|-------------|---------------------|
-| Prólogo | `addi $sp,$zero,1015`, `j main` | `addi $gp,$zero,1536`, `addi $sp,$zero,1791`, `j main` |
-| `$gp` | não inicializado (0 do reset) | 1536, início da janela 1536–1791 |
+| Prólogo | `addi $sp,$zero,1015`, `j main` | `addi $gp,$zero,1536`, `addi $sp,$zero,2303`, `j main` |
+| `$gp` | não inicializado (0 do reset) | 1536, início da janela 1536–2303 |
 | `J`/`JAL` | endereço a partir de 0 | endereço + 3072 (folha da vez) |
 | `BEQ`/`BNE` | relativos | relativos, sem ajuste |
-| Tamanho | até o limite de 26 bits | recusa mais de 256 palavras (um setor) |
-| Dados | sem limite | recusa `dataUsed > 256` (`analyze.c`) |
-| HD, LCD, `runat` | aceitos | erro de semântica |
-| Uso | `exemplos/` e o kernel `so.cms` | setores 20–29 de `hd_image.txt` |
+| Tamanho | até o limite de 26 bits | recusa mais de 768 palavras (três setores) |
+| Dados | sem limite | recusa `dataUsed > 640`: 768 menos 128 de pilha (`analyze.c`) |
+| HD, LCD, `runat`, `mem_read`, `mem_write` | aceitos | erro de semântica |
+| Uso | `exemplos/`, `testes/` e o kernel `so.cms` | trios a partir de `1 + 3×posição` em `hd_image.txt` |
 
 Nos dois alvos o encoder:
 
@@ -229,7 +251,7 @@ Nos dois alvos o encoder:
 - desloca os labels em 1 por causa do NOP, de modo que `J`/`JAL` apontam para o endereço final;
 - monta imediatos F2 de 14 bits (−8192 a 8191), registradores em campos de 6 bits e PC que avança uma palavra por instrução.
 
-O kernel em `so/src/so.txt` sai do alvo padrão e também começa com o NOP de tamanho (`NOP 1335`) e termina em `HLT`.
+O kernel em `so/src/so.txt` sai do alvo padrão e também começa com o NOP de tamanho (`NOP 903`) e termina em `HLT`.
 
 Os parâmetros e locais vivem no frame da função: `0($fp)` guarda o `$fp` anterior, `1($fp)` o `$ra`, os parâmetros ficam em offsets positivos (o último em `2($fp)`) e os locais em offsets negativos. Só as globais usam `$gp`.
 
@@ -237,8 +259,8 @@ Os parâmetros e locais vivem no frame da função: `0($fp)` guarda o `$fp` ante
 
 ## 10 | Limitações conhecidas <a id="limitacoes"></a>
 
-- **Temporários entre chamadas.** Os temporários do código intermediário são mapeados circularmente em `$t0`–`$t9` (`tN` → `$t(N % 10)`), e nada salva os `$t` antes de um `jal`. Numa expressão como `n * fat(n-1)`, o valor de `n` fica num `$t` que a chamada recursiva sobrescreve, e o resultado sai errado (`fat(5)` dá 1 na simulação). Guarde o resultado da chamada num local antes de usá-lo (`r = fat(n-1); return n * r;` dá 120). O `so.cms` e os dez programas de `exemplos/` não são afetados.
-- **Pilha no `os-user`.** Globais e pilha dividem a janela 1536–1791. O limite `dataUsed > 256` conta as posições de símbolos e não considera a pilha, então um programa com muitos dados e chamadas profundas pode ter a pilha sobre as globais sem aviso.
+- **Temporários.** Cada `tN` recebe um `$t` livre na definição e o devolve no último uso. Os vivos depois de um `jal` vão para slots fixos do frame e voltam depois da chamada, e o `CALL` só desempilha os próprios argumentos. Uma expressão com mais de dez temporários vivos ao mesmo tempo é recusada com `[asmgen] ... mais de 10 temporarios vivos`.
+- **Pilha no `os-user`.** A margem de 128 palavras é fixa. Não há verificação da profundidade de chamadas: o `gcd` é recursivo e a profundidade depende da entrada.
 - **Sem protótipos.** A gramática não aceita só a assinatura; a função precisa ser definida antes de ser chamada.
 
 ---
@@ -252,9 +274,9 @@ Os parâmetros e locais vivem no frame da função: `0($fp)` guarda o `$fp` ante
 | `File XYZ not found` | Caminho/arquivo não existe; verifique se está na pasta correta ou use extensão `.cms`. |
 | `Invalid Call. It was not declared` | A função chamada não foi definida antes da chamada. `input`, `output` e os intrínsecos já são built-ins. |
 | `Invalid Declaration. Already declared.` | Nome repetido no escopo, ou declaração de um built-in como `output`. Remova a declaração. |
-| `os-user nao pode chamar HD, LCD nem runat` | Esses intrínsecos são do kernel; compile sem `--target=os-user`. |
-| `[encoder] os-user excede 256 palavras` | O programa não cabe num setor. |
-| `os-user: dados estaticos ocupam N palavras; o limite e 256` | Os dados não cabem na janela 1536–1791. |
+| `os-user nao pode chamar HD, LCD, runat nem mem_read/mem_write` | Esses intrínsecos são do kernel; compile sem `--target=os-user`. |
+| `[encoder] os-user excede 768 palavras` | O programa não cabe em três setores. |
+| `os-user: dados estaticos ocupam N palavras; o limite e 640` | Os dados mais a margem de pilha não cabem na janela 1536–2303. |
 | `alvo desconhecido: --target=...` | Só existe `--target=os-user`. |
 | “Syntax error” em protótipo `void foo(int);` | A gramática C‑ não aceita apenas protótipo; forneça corpo `{ }`. |
 

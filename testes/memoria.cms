@@ -1,0 +1,11 @@
+void main(void)
+{
+    int k;
+    k = 0;
+    while (k < 3) {
+        mem_write(500 + k, input() * 2);
+        k = k + 1;
+    }
+    output(mem_read(500) + mem_read(501) + mem_read(502));
+    output(mem_read(501));
+}

@@ -10,22 +10,25 @@ main:
     sw   $fp,0($sp)
     add  $fp,$sp,$zero
     addi $sp,$sp,-3
-    in   $t0
+    in   $v0
+    add  $t0,$v0,$zero
     sw   $t0,-1($fp)
-    in   $t1
-    sw   $t1,-2($fp)
-    lw   $t2,-1($fp)
-    lw   $t3,-2($fp)
-    mult $t2,$t3
-    move $t4,$lo
-    addi $t5,$zero,2
-    div  $t4,$t5
-    move $t6,$lo
-    sw   $t6,-3($fp)
-    lw   $t7,-3($fp)
+    in   $v0
+    add  $t0,$v0,$zero
+    sw   $t0,-2($fp)
+    lw   $t0,-1($fp)
+    lw   $t1,-2($fp)
+    mult $t0,$t1
+    move $t2,$lo
+    addi $t0,$zero,2
+    div  $t2,$t0
+    move $t1,$lo
+    sw   $t1,-3($fp)
+    lw   $t0,-3($fp)
     addi $sp,$sp,-1
-    sw   $t7,0($sp)
-    out  $t7
+    sw   $t0,0($sp)
+    add  $v0,$t0,$zero
+    out  $v0
     addi $sp,$sp,1
     # END main
     hlt

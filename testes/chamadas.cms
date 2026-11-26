@@ -1,0 +1,25 @@
+int soma(int x, int y)
+{
+    return x + y;
+}
+
+int fat(int n)
+{
+    if (n < 2) return 1;
+    return n * fat(n - 1);
+}
+
+int fib(int n)
+{
+    if (n < 2) return n;
+    return fib(n - 1) + fib(n - 2);
+}
+
+void main(void)
+{
+    int k;
+    k = 2;
+    output(soma(fat(3), fat(4)) + fat(k));
+    output(k + soma(k * 3, fat(k + 1)) * k);
+    output(fib(7));
+}

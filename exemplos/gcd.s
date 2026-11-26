@@ -19,8 +19,8 @@ gcd:
     addi $t2,$zero,1
 .L_eq_1:
     beq  $t2,$zero,L0
-    lw   $t3,3($fp)
-    add  $v0,$t3,$zero
+    lw   $t0,3($fp)
+    add  $v0,$t0,$zero
     add  $sp,$fp,$zero
     lw   $fp,0($sp)
     addi $sp,$sp,1
@@ -29,24 +29,24 @@ gcd:
     jr   $ra
     j    L1
 L0:
-    lw   $t4,2($fp)
+    lw   $t0,2($fp)
     addi $sp,$sp,-1
-    sw   $t4,0($sp)
-    lw   $t5,3($fp)
-    lw   $t6,3($fp)
-    lw   $t7,2($fp)
-    div  $t6,$t7
-    move $t8,$lo
-    lw   $t9,2($fp)
-    mult $t8,$t9
-    move $t0,$lo
-    sub  $t1,$t5,$t0
+    sw   $t0,0($sp)
+    lw   $t0,3($fp)
+    lw   $t1,3($fp)
+    lw   $t2,2($fp)
+    div  $t1,$t2
+    move $t3,$lo
+    lw   $t1,2($fp)
+    mult $t3,$t1
+    move $t2,$lo
+    sub  $t1,$t0,$t2
     addi $sp,$sp,-1
     sw   $t1,0($sp)
     jal  gcd
     addi $sp,$sp,2
-    add  $t2,$v0,$zero
-    add  $v0,$t2,$zero
+    add  $t0,$v0,$zero
+    add  $v0,$t0,$zero
     add  $sp,$fp,$zero
     lw   $fp,0($sp)
     addi $sp,$sp,1
@@ -62,22 +62,25 @@ main:
     sw   $fp,0($sp)
     add  $fp,$sp,$zero
     addi $sp,$sp,-2
-    in   $t3
-    sw   $t3,-1($fp)
-    in   $t4
-    sw   $t4,-2($fp)
-    lw   $t5,-1($fp)
+    in   $v0
+    add  $t0,$v0,$zero
+    sw   $t0,-1($fp)
+    in   $v0
+    add  $t0,$v0,$zero
+    sw   $t0,-2($fp)
+    lw   $t0,-1($fp)
     addi $sp,$sp,-1
-    sw   $t5,0($sp)
-    lw   $t6,-2($fp)
+    sw   $t0,0($sp)
+    lw   $t0,-2($fp)
     addi $sp,$sp,-1
-    sw   $t6,0($sp)
+    sw   $t0,0($sp)
     jal  gcd
     addi $sp,$sp,2
-    add  $t7,$v0,$zero
+    add  $t0,$v0,$zero
     addi $sp,$sp,-1
-    sw   $t7,0($sp)
-    out  $t7
+    sw   $t0,0($sp)
+    add  $v0,$t0,$zero
+    out  $v0
     addi $sp,$sp,1
     # END main
     hlt

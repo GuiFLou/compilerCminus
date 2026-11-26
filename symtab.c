@@ -62,6 +62,8 @@ static void insertBuiltIns(void) {
     st_insert("runat", 0, location++, "global", "function", "void(int)");
     /* int mem_read(int) — lw com endereço absoluto no registrador. */
     st_insert("mem_read", 0, location++, "global", "function", "integer(int)");
+    /* void mem_write(int, int) — sw com endereço absoluto no registrador. */
+    st_insert("mem_write", 0, location++, "global", "function", "void(int,int)");
 }
 
 /* ================ Public Interface ================ */

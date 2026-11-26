@@ -96,6 +96,20 @@ static int isMemReadBuiltin(const char *name)
     return name && !strcmp(name, "mem_read");
 }
 
+static int isMemWriteBuiltin(const char *name)
+{
+    return name && !strcmp(name, "mem_write");
+}
+
+static void genMemWrite(TreeNode *t)
+{
+    TreeNode *addrNode = t->child[0];
+    TreeNode *valueNode = addrNode ? addrNode->sibling : NULL;
+    char *addr = genCallArg(addrNode);
+    char *value = genCallArg(valueNode);
+    emit("MEMWRITE", addr, value, "-");
+}
+
 static char *genMemRead(TreeNode *t)
 {
     char *addr = genCallArg(t->child[0]);
@@ -364,6 +378,9 @@ static void genStmt(TreeNode *t)
             }
             else if (isMemReadBuiltin(t->attr.name)) {
                 genMemRead(t);
+            }
+            else if (isMemWriteBuiltin(t->attr.name)) {
+                genMemWrite(t);
             }
             else {
                 int cnt = 0;

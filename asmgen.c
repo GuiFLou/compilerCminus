@@ -33,7 +33,6 @@ static const char *T[] = {
 #define KCTX_V0   1043
 #define USER_GP   1536
 #define USER_SP   2303
-static int nxtT = 0;
 static const char *lcdModeReg = NULL;
 static const char *lcdIdReg = NULL;
 static int asmLabNum = 0;
@@ -49,32 +48,147 @@ static const char *localNames[MAX_LOCALS];
 static int localOffsets[MAX_LOCALS];
 static int localCount = 0;
 static int frameLocalsSize = 0;
-static const char *nextT(void) {
-    const char *r = T[nxtT];
-    nxtT = (nxtT + 1) % NT;
-    return r;
-}
 
-/* Retorna um temporário que não seja avoid1 nem avoid2 (evita sobrescrever valor/índice em LOADV/STOREV) */
-static const char *nextTExcept(const char *avoid1, const char *avoid2)
+/* ---------------- Alocação dos temporários ----------------
+ * Cada tN do cgen é definido uma vez e não atravessa laço: a condição do
+ * while é recalculada a cada volta. Então o intervalo entre a definição e
+ * o último uso, na ordem das quádruplas, é exato. */
+static int *tempLast = NULL;
+static int *tempDef = NULL;
+static int *tempReg = NULL;
+static int tempMax = -1;
+static int regOwner[NT];
+static int quadIndex = 0;
+static int scratchMask = 0;
+static int spillBase = 0;
+
+static int tempId(const char *name)
 {
-    const char *r;
-    int n = NT;
-    do {
-        r = nextT();
-        if ((!avoid1 || strcmp(r, avoid1) != 0) && (!avoid2 || strcmp(r, avoid2) != 0))
-            return r;
-        n--;
-    } while (n > 0);
-    return r;
+    const char *p;
+    if (!name || name[0] != 't' || !isdigit((unsigned char)name[1]))
+        return -1;
+    for (p = name + 1; *p; p++)
+        if (!isdigit((unsigned char)*p))
+            return -1;
+    return atoi(name + 1);
 }
 
-/* mapeia "tN" → "$tK"  |  senão devolve o literal */
+static void noteUse(const char *name, int idx)
+{
+    int id = tempId(name);
+    if (id < 0) return;
+    if (tempDef[id] < 0) tempDef[id] = idx;
+    if (idx > tempLast[id]) tempLast[id] = idx;
+}
+
+/* LCD_MODE e LCD_ID só guardam o registrador; o uso real é no LCD_PID. */
+static void scanTemps(const Quadruple *q)
+{
+    const Quadruple *qq;
+    int i;
+
+    for (qq = q; qq; qq = qq->next) {
+        int a = tempId(qq->arg1), b = tempId(qq->arg2), r = tempId(qq->result);
+        if (a > tempMax) tempMax = a;
+        if (b > tempMax) tempMax = b;
+        if (r > tempMax) tempMax = r;
+    }
+    tempLast = (int *)malloc((size_t)(tempMax + 1) * sizeof(int));
+    tempDef = (int *)malloc((size_t)(tempMax + 1) * sizeof(int));
+    tempReg = (int *)malloc((size_t)(tempMax + 1) * sizeof(int));
+    if (!tempLast || !tempDef || !tempReg) {
+        perror("asmgen");
+        exit(EXIT_FAILURE);
+    }
+    for (i = 0; i <= tempMax; i++) {
+        tempLast[i] = -1;
+        tempDef[i] = -1;
+        tempReg[i] = -1;
+    }
+    for (i = 0; i < NT; i++)
+        regOwner[i] = -1;
+
+    for (qq = q, i = 0; qq; qq = qq->next, i++) {
+        int extra = !strcmp(qq->op, "LCD_MODE") ? 2 :
+                    !strcmp(qq->op, "LCD_ID") ? 1 : 0;
+        noteUse(qq->arg1, i + extra);
+        noteUse(qq->arg2, i);
+        noteUse(qq->result, i);
+    }
+}
+
+static void allocFail(const char *what)
+{
+    fprintf(stderr, "[asmgen] %s: mais de %d temporarios vivos em %s\n",
+            what, NT, currentFunction);
+    exit(EXIT_FAILURE);
+}
+
+/* tN → $tK. A primeira aparição é a definição e toma um registrador livre. */
 static const char *mapT(const char *name)
 {
-    if (name[0] != 't') return name;
-    int id = atoi(name + 1);
-    return T[id % NT];
+    int id = tempId(name);
+    int k;
+
+    if (id < 0) return name;
+    if (tempReg[id] >= 0) return T[tempReg[id]];
+    for (k = 0; k < NT; k++) {
+        if (regOwner[k] < 0 && !(scratchMask & (1 << k))) {
+            regOwner[k] = id;
+            tempReg[id] = k;
+            return T[k];
+        }
+    }
+    allocFail("temporario");
+    return name;
+}
+
+static void releaseDead(void)
+{
+    int k;
+    for (k = 0; k < NT; k++) {
+        int id = regOwner[k];
+        if (id >= 0 && tempLast[id] <= quadIndex) {
+            regOwner[k] = -1;
+            tempReg[id] = -1;
+        }
+    }
+}
+
+/* Rascunho de uma quádrupla: livre de temporário vivo e de outro rascunho. */
+static const char *scratch(void)
+{
+    int k;
+    for (k = 0; k < NT; k++) {
+        if (regOwner[k] < 0 && !(scratchMask & (1 << k))) {
+            scratchMask |= 1 << k;
+            return T[k];
+        }
+    }
+    allocFail("rascunho");
+    return T[0];
+}
+
+/* Temporários vivos através de cada CALL da função; o máximo vira slots
+ * fixos no frame, abaixo dos locais. */
+static int countSpillSlots(const Quadruple *funQuad, int funIndex)
+{
+    const Quadruple *qq;
+    int idx = funIndex;
+    int most = 0;
+
+    for (qq = funQuad; qq && strcmp(qq->op, "END"); qq = qq->next, idx++) {
+        int id, live = 0;
+        if (strcmp(qq->op, "CALL"))
+            continue;
+        for (id = 0; id <= tempMax; id++) {
+            if (tempDef[id] >= 0 && tempDef[id] < idx && tempLast[id] > idx)
+                live++;
+        }
+        if (live > most)
+            most = live;
+    }
+    return most;
 }
 
 static int isNumericLiteral(const char *s)
@@ -234,29 +348,14 @@ static void emitStore(FILE *o, const char *rs, const char *name)
     }
 }
 
-static const char *nextTAvoid(const char *a, const char *b,
-                              const char *c, const char *d)
-{
-    const char *r;
-    int n = NT;
-    do {
-        r = nextT();
-        if ((!a || strcmp(r, a) != 0) && (!b || strcmp(r, b) != 0) &&
-            (!c || strcmp(r, c) != 0) && (!d || strcmp(r, d) != 0))
-            return r;
-        n--;
-    } while (n > 0);
-    return r;
-}
-
 /* Monta {pid[3:0], id[9:0], mode[7:0]} e grava em 4091. A escrita zera o ack, salvo
  * um Enter ainda não lido quando o modo não muda. */
 static void emitLcdShow(FILE *o, const char *mode, const char *id, const char *pid)
 {
-    const char *m = nextTAvoid(mode, id, pid, NULL);
-    const char *i = nextTAvoid(mode, id, pid, m);
-    const char *p = nextTAvoid(mode, id, pid, i);
-    const char *w = nextTAvoid(m, i, p, mode);
+    const char *m = scratch();
+    const char *i = scratch();
+    const char *p = scratch();
+    const char *w = scratch();
 
     fprintf(o, "    andi %s,%s,255\n", m, mode);
     fprintf(o, "    andi %s,%s,1023\n", i, id);
@@ -271,7 +370,7 @@ static void emitLcdShow(FILE *o, const char *mode, const char *id, const char *p
 /* Bits 31:28 do display_ctx são 0, então o SR aritmético equivale ao lógico. */
 static void emitLcdField(FILE *o, const char *dst, int shamt, int mask)
 {
-    const char *tmp = nextTAvoid(dst, NULL, NULL, NULL);
+    const char *tmp = scratch();
     fprintf(o, "    lw   %s,%d($zero)\n", tmp, DISP_CTX);
     fprintf(o, "    sr   %s,%s,%d\n", dst, tmp, shamt);
     fprintf(o, "    andi %s,%s,%d\n", dst, dst, mask);
@@ -281,9 +380,9 @@ static void emitLcdField(FILE *o, const char *dst, int shamt, int mask)
 static void emitHdTransfer(FILE *o, const char *sectorReg, const char *addrReg,
                            const char *dst, int cmd)
 {
-    const char *cmdReg = nextTExcept(sectorReg, addrReg);
-    const char *statusReg = nextTExcept(cmdReg, dst);
-    const char *cmpReg = nextTExcept(statusReg, dst);
+    const char *cmdReg = scratch();
+    const char *statusReg = scratch();
+    const char *cmpReg = scratch();
     int lab = asmLabNum++;
 
     fprintf(o, "    sw   %s,%d($zero)\n", sectorReg, HD_SECTOR);
@@ -375,11 +474,6 @@ static void popArgCount(FILE *o, int count)
 
     fprintf(o, "    addi $sp,$sp,%d\n", count);
     argBytes -= count;
-}
-
-static void popArgs(FILE *o)
-{
-    popArgCount(o, argBytes);
 }
 
 static void emitFunctionExit(FILE *o, const char *retReg)
@@ -513,6 +607,30 @@ static int functionEndIsReachable(Quadruple *funQuad)
     return i;
 }
 
+/* Os vivos vão para slots fixos do frame ($fp não muda na chamada) e
+ * voltam depois do jal. Só os argumentos desta chamada saem da pilha:
+ * em f(g(x), y) o primeiro argumento de f já está empilhado. */
+static void emitCall(FILE *o, const Quadruple *q, const char *rd)
+{
+    int saved[NT];
+    int nSaved = 0;
+    int resultId = tempId(q->result);
+    int k;
+
+    for (k = 0; k < NT; k++) {
+        if (regOwner[k] >= 0 && regOwner[k] != resultId) {
+            fprintf(o, "    sw   %s,%d($fp)\n", T[k], spillBase - nSaved);
+            saved[nSaved++] = k;
+        }
+    }
+    fprintf(o, "    jal  %s\n", q->arg1);
+    popArgCount(o, atoi(q->arg2));
+    for (k = 0; k < nSaved; k++)
+        fprintf(o, "    lw   %s,%d($fp)\n", T[saved[k]], spillBase - k);
+    if (resultId >= 0)
+        fprintf(o, "    add  %s,$v0,$zero\n", rd);
+}
+
 /* ============================================================ */
 void asmGen(Quadruple *q, const char *asmFile)
 {
@@ -533,13 +651,14 @@ void asmGen(Quadruple *q, const char *asmFile)
     }
     fprintf(o, "    j    main\n");
 
-    while (q) {
+    scanTemps(q);
+    for (quadIndex = 0; q; q = q->next, quadIndex++) {
         const char *op = q->op;
+        scratchMask = 0;
 
         /* ---------- Labels ---------- */
         if (!strcmp(op, "LAB")) {
             fprintf(o, "%s:\n", q->arg1);
-            q = q->next;
             continue;
         }
 
@@ -554,8 +673,10 @@ void asmGen(Quadruple *q, const char *asmFile)
             argBytes = 0;
             memset((void *)paramNames, 0, sizeof(paramNames));
             collectFrame(q);
+            spillBase = -(frameLocalsSize + 1);
+            frameLocalsSize += countSpillSlots(q, quadIndex);
             emitPrologue(o);
-            q = q->next; continue;
+            continue;
         }
 
         /* ---------- Parâmetro de função: só registrar nome; acesso via $fp ---------- */
@@ -563,7 +684,6 @@ void asmGen(Quadruple *q, const char *asmFile)
             if (currentArgIndex < MAX_PARAMS)
                 paramNames[currentArgIndex] = q->arg2;  /* arg2 = nome do parâmetro */
             currentArgIndex++;
-            q = q->next;
             continue;
         }
 
@@ -618,13 +738,13 @@ void asmGen(Quadruple *q, const char *asmFile)
         else if (!strcmp(op, "LT"))   fprintf(o, "    slt  %s,%s,%s\n", rd, r1, r2);
         else if (!strcmp(op, "GT"))   fprintf(o, "    slt  %s,%s,%s\n", rd, r2, r1);
         else if (!strcmp(op, "LTE")) {
-            const char *tmp = nextT();
+            const char *tmp = scratch();
             fprintf(o, "    slt  %s,%s,%s\n", tmp, r2, r1);
             fprintf(o, "    addi %s,$zero,1\n", rd);
             fprintf(o, "    sub  %s,%s,%s\n", rd, rd, tmp);
         }
         else if (!strcmp(op, "GTE")) {
-            const char *tmp = nextT();
+            const char *tmp = scratch();
             fprintf(o, "    slt  %s,%s,%s\n", tmp, r1, r2);
             fprintf(o, "    addi %s,$zero,1\n", rd);
             fprintf(o, "    sub  %s,%s,%s\n", rd, rd, tmp);
@@ -656,8 +776,8 @@ void asmGen(Quadruple *q, const char *asmFile)
         else if (!strcmp(op, "LOADV")) {
             const char *arrName = q->arg1;
             const char *idxReg = mapT(q->arg2);
-            const char *baseReg = nextTExcept(idxReg, rd);
-            const char *addrReg = nextTExcept(idxReg, baseReg);
+            const char *baseReg = scratch();
+            const char *addrReg = scratch();
             emitBaseAddr(o, baseReg, arrName);
             fprintf(o, "    add  %s,%s,%s\n", addrReg, baseReg, idxReg);
             fprintf(o, "    lw   %s,0(%s)\n", rd, addrReg);
@@ -665,8 +785,8 @@ void asmGen(Quadruple *q, const char *asmFile)
         else if (!strcmp(op, "STOREV")) {
             const char *arrName = q->result;
             const char *idxReg = mapT(q->arg2);
-            const char *baseReg = nextTExcept(r1, idxReg);
-            const char *addrReg = nextTExcept(r1, baseReg);
+            const char *baseReg = scratch();
+            const char *addrReg = scratch();
             emitBaseAddr(o, baseReg, arrName);
             fprintf(o, "    add  %s,%s,%s\n", addrReg, baseReg, idxReg);
             fprintf(o, "    sw   %s,0(%s)\n", r1, addrReg);
@@ -703,21 +823,21 @@ void asmGen(Quadruple *q, const char *asmFile)
             argBytes = 0;
             resetFrame();
         }
-        else if(!strcmp(op,"ALLOC")) {
-            q = q->next;
+        else if(!strcmp(op,"ALLOC"))
             continue;
-        }
         else if(!strcmp(op,"NOOP"))
             fprintf(o,"    nop\n");
-        else if (!strcmp(op, "CALL")) {
-            fprintf(o, "    jal  %s\n", q->arg1);
-            popArgs(o);
-            if (q->result[0] == 't')
-                fprintf(o, "    add  %s,$v0,$zero\n", rd);
+        else if (!strcmp(op, "CALL"))
+            emitCall(o, q, rd);
+        /* IN e OUT sempre por $v0: em modo usuário o kernel entrega e lê o
+         * valor na posição de $v0 do contexto. */
+        else if (!strcmp(op, "CALL_I")) {
+            fprintf(o, "    in   $v0\n");
+            fprintf(o, "    add  %s,$v0,$zero\n", rd);
         }
-        else if (!strcmp(op, "CALL_I")) fprintf(o, "    in   %s\n", rd);
         else if (!strcmp(op, "CALL_O")) {
-            fprintf(o, "    out  %s\n", r1);
+            fprintf(o, "    add  $v0,%s,$zero\n", r1);
+            fprintf(o, "    out  $v0\n");
             popArgCount(o, 1);
         }
         else if (!strcmp(op, "HDLOAD"))
@@ -738,6 +858,8 @@ void asmGen(Quadruple *q, const char *asmFile)
             emitLcdField(o, rd, 22, 31);
         else if (!strcmp(op, "MEMREAD"))
             fprintf(o, "    lw   %s,0(%s)\n", rd, r1);
+        else if (!strcmp(op, "MEMWRITE"))
+            fprintf(o, "    sw   %s,0(%s)\n", r2, r1);
         else if (!strcmp(op, "RUNAT"))
             emitRunat(o, r1);
 
@@ -761,7 +883,7 @@ void asmGen(Quadruple *q, const char *asmFile)
             fprintf(o, "    # op %s nao implementado\n", op);
         }
 
-        q = q->next;
+        releaseDead();
     }
 
     fclose(o);

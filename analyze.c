@@ -71,9 +71,15 @@ static int isMemReadBuiltin(const char *name)
     return name && !strcmp(name, "mem_read");
 }
 
+static int isMemWriteBuiltin(const char *name)
+{
+    return name && !strcmp(name, "mem_write");
+}
+
 /* contador de endereços de variável */
 static int location = 0;
 static int dataUsed = 0;
+#define USER_STACK_MARGIN 128
 
 /******************* travessia genérica ****************/ 
 static void traverse(TreeNode *t,
@@ -134,8 +140,9 @@ static void insertNode(TreeNode *t)
                           (char *)expTypeName(t->type));
                 if (targetOsUser &&
                     (isHdBuiltin(t->attr.name) || isLcdBuiltin(t->attr.name) ||
-                     isRunatBuiltin(t->attr.name) || isMemReadBuiltin(t->attr.name)))
-                    typeError(t, "os-user nao pode chamar HD, LCD, runat nem mem_read");
+                     isRunatBuiltin(t->attr.name) || isMemReadBuiltin(t->attr.name) ||
+                     isMemWriteBuiltin(t->attr.name)))
+                    typeError(t, "os-user nao pode chamar HD, LCD, runat nem mem_read/mem_write");
                 if (isHdBuiltin(t->attr.name) && countSiblings(t->child[0]) != 2)
                     typeError(t, "loadHD/storeHD/loadROM expects two integer arguments");
                 if (!strcmp(t->attr.name, "lcdshow") && countSiblings(t->child[0]) != 3)
@@ -144,6 +151,8 @@ static void insertNode(TreeNode *t)
                     typeError(t, "runat expects one integer argument");
                 if (isMemReadBuiltin(t->attr.name) && countSiblings(t->child[0]) != 1)
                     typeError(t, "mem_read expects one integer argument");
+                if (isMemWriteBuiltin(t->attr.name) && countSiblings(t->child[0]) != 2)
+                    typeError(t, "mem_write expects address and value");
                 if ((!strcmp(t->attr.name, "lcdack") || !strcmp(t->attr.name, "lcdsel")) &&
                     countSiblings(t->child[0]) != 0)
                     typeError(t, "lcdack/lcdsel expect no arguments");
@@ -198,10 +207,12 @@ void buildSymtab(TreeNode *syntaxTree)
     dataUsed = 0;
     traverse(syntaxTree, insertNode, nullProc);
 
-    if (targetOsUser && dataUsed > 768) {
+    /* A janela tem 768 palavras; 128 ficam para a pilha. */
+    if (targetOsUser && dataUsed > 768 - USER_STACK_MARGIN) {
         fprintf(listing,
-                "os-user: dados estaticos ocupam %d palavras; o limite e 768\n",
-                dataUsed);
+                "os-user: dados estaticos ocupam %d palavras; o limite e %d "
+                "(768 menos %d de pilha)\n",
+                dataUsed, 768 - USER_STACK_MARGIN, USER_STACK_MARGIN);
         Error = TRUE;
     }
 

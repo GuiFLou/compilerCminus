@@ -5,3 +5,6 @@ compilador
 attr.name
 *.tex
 todo.md
+testes/*.s
+testes/*.tm
+testes/*.txt
