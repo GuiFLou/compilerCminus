@@ -208,7 +208,8 @@ if len(lines) != 16384:
     sys.exit(1)
 
 zero = b"0" * 32
-for sector in range(31, 61):
+# Janelas dos PIDs (31–60) e janela limpa (61–63).
+for sector in range(31, 64):
     start = sector * 256
     lines[start:start + 256] = [zero] * 256
 for entry in manifest.read_text().splitlines():
@@ -235,6 +236,10 @@ for entry in manifest.read_text().splitlines():
         sys.stderr.write("trio do setor %d nao cabe no disco\n" % sector)
         sys.exit(1)
     lines[start:start + 768] = words + [zero] * (768 - len(words))
+    # Tamanho no catálogo: palavras sem o NOP de cabeçalho.
+    if 1 <= sector <= 28 and (sector - 1) % 3 == 0:
+        size_word = 20 + 4 * ((sector - 1) // 3) + 3
+        lines[size_word] = format(len(words) - 1, "032b").encode()
 
 payload = newline.join(lines)
 if raw.endswith(b"\n"):

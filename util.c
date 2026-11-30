@@ -216,9 +216,6 @@ void printTree( TreeNode * tree )
         case vectorK:
           fprintf(listing,"Vector: %s\n",tree->attr.name);
           break;
-        case vectorIdK:
-          fprintf(listing,"Index [%d]\n",tree->attr.val);
-          break;
         case typeK:
           fprintf(listing,"Type %s\n",tree->attr.name);
           break;

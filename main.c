@@ -8,25 +8,10 @@
 #include <string.h>
 #include "globals.h"
 
-/* set NO_PARSE to TRUE to obter apenas scanner */
-#define NO_PARSE FALSE
-/* set NO_ANALYZE to TRUE to obter apenas parser */
-#define NO_ANALYZE FALSE
-/* set NO_CODE to TRUE to compilar sem gerar código */
-#define NO_CODE FALSE
-
 #include "util.h"
-#if NO_PARSE
-  #include "scan.h"
-#else
-  #include "parse.h"
-  #if !NO_ANALYZE
-    #include "analyze.h"
-    #if !NO_CODE
-      #include "cgen.h"
-    #endif
-  #endif
-#endif
+#include "parse.h"
+#include "analyze.h"
+#include "cgen.h"
 
 /* ---------------------- variáveis globais ---------------------- */
 int lineno = 0;
@@ -34,11 +19,9 @@ FILE *source;
 FILE *listing;
 
 /* flags de tracing */
-int EchoSource   = TRUE;
 int TraceScan    = TRUE;
 int TraceParse   = TRUE;
 int TraceAnalyze = TRUE;
-int TraceCode    = TRUE;
 
 int Error = FALSE;
 
@@ -94,16 +77,12 @@ int main(int argc, char *argv[]) {
     fprintf(listing, "\nC- COMPILATION: %s\n", pgm);
 
     /* ---------------------- FRONT‑END ---------------------- */
-#if NO_PARSE
-    while (getToken() != ENDFILE);
-#else
     TreeNode *syntaxTree = parse();
     if (TraceParse) {
         fprintf(listing, "\nSyntax tree:\n");
         printTree(syntaxTree);
     }
 
-#if !NO_ANALYZE
     if (!Error) {
         if (TraceAnalyze) fprintf(listing, "\nBuilding Symbol Table...\n");
         buildSymtab(syntaxTree);
@@ -112,7 +91,6 @@ int main(int argc, char *argv[]) {
         if (TraceAnalyze) fprintf(listing, "\nType Checking Finished\n");
     }
 
-#if !NO_CODE
     if (!Error) {
         /* gera nome‑base (sem extensão) */
         char base[260];
@@ -140,9 +118,6 @@ int main(int argc, char *argv[]) {
             }
         }
     }
-#endif /* !NO_CODE */
-#endif /* !NO_ANALYZE */
-#endif /* !NO_PARSE */
 
     fclose(source);
     return Error ? 1 : 0;

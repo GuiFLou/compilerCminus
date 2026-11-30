@@ -81,6 +81,41 @@ static int location = 0;
 static int dataUsed = 0;
 #define USER_STACK_MARGIN 128
 
+/* O backend guarda nomes em campos de 32 bytes. */
+#define MAX_NAME_LEN 31
+
+/* Aridade das funções do usuário, registrada na declaração. */
+#define MAX_FUNCS 128
+static const char *funcNames[MAX_FUNCS];
+static int funcArity[MAX_FUNCS];
+static int funcCount = 0;
+
+static int paramCount(TreeNode *params)
+{
+    int n = 0;
+    for (; params; params = params->sibling)
+        if (params->child[0])
+            ++n;
+    return n;
+}
+
+static int lookupArity(const char *name)
+{
+    int i;
+    for (i = 0; i < funcCount; i++)
+        if (!strcmp(funcNames[i], name))
+            return funcArity[i];
+    return -1;
+}
+
+static int namedNode(TreeNode *t)
+{
+    if (t->nodekind == StmtK)
+        return t->kind.stmt == variableK || t->kind.stmt == functionK ||
+               t->kind.stmt == callK;
+    return t->kind.exp == IdK || t->kind.exp == vectorK;
+}
+
 /******************* travessia genérica ****************/ 
 static void traverse(TreeNode *t,
                      void (*preProc)(TreeNode *),
@@ -99,6 +134,9 @@ static void nullProc(TreeNode *t) { (void)t; }
 /******************* inserção na ST *******************/
 static void insertNode(TreeNode *t)
 {
+    if (namedNode(t) && t->attr.name && strlen(t->attr.name) > MAX_NAME_LEN)
+        typeError(t, "identifier longer than 31 characters");
+
     switch (t->nodekind) {
     case StmtK:
         switch (t->kind.stmt) {
@@ -120,11 +158,17 @@ static void insertNode(TreeNode *t)
             break;
         case functionK:
             if (st_lookup(t->attr.name, t->attr.scope) == -1 &&
-                st_lookup(t->attr.name, "global") == -1)
+                st_lookup(t->attr.name, "global") == -1) {
                 st_insert(t->attr.name, t->lineno, location++, t->attr.scope,
                            "function",
                            (t->type == integerK) ? "integer" : "void");
-            else
+                if (funcCount < MAX_FUNCS) {
+                    funcNames[funcCount] = t->attr.name;
+                    funcArity[funcCount] = paramCount(t->child[0]);
+                    funcCount++;
+                } else
+                    typeError(t, "more than 128 functions");
+            } else
                 typeError(t, "Error 4: Invalid Declaration. Already declared.");
             break;
         case callK:
@@ -156,6 +200,15 @@ static void insertNode(TreeNode *t)
                 if ((!strcmp(t->attr.name, "lcdack") || !strcmp(t->attr.name, "lcdsel")) &&
                     countSiblings(t->child[0]) != 0)
                     typeError(t, "lcdack/lcdsel expect no arguments");
+                if (!strcmp(t->attr.name, "input") && countSiblings(t->child[0]) != 0)
+                    typeError(t, "input expects no arguments");
+                if (!strcmp(t->attr.name, "output") && countSiblings(t->child[0]) != 1)
+                    typeError(t, "output expects one integer argument");
+                {
+                    int arity = lookupArity(t->attr.name);
+                    if (arity >= 0 && countSiblings(t->child[0]) != arity)
+                        typeError(t, "wrong number of arguments");
+                }
             }
             break;
         case returnK:
@@ -166,6 +219,16 @@ static void insertNode(TreeNode *t)
         break;
     case ExpK:
         switch (t->kind.exp) {
+        case IdK: {
+            const char *idType = st_lookup_typeid(t->attr.name, t->attr.scope);
+            if (!idType)
+                idType = st_lookup_typeid(t->attr.name, "global");
+            if (!idType)
+                typeError(t, "Error 1: it was not declared");
+            else if (!strcmp(idType, "function"))
+                typeError(t, "function used as a variable");
+            break;
+        }
         case vectorK:
             if (st_lookup(t->attr.name, t->attr.scope) == -1 &&
                 st_lookup(t->attr.name, "global") == -1)
@@ -178,17 +241,6 @@ static void insertNode(TreeNode *t)
                  * no escopo da função gravaria memloc 0 e esconderia o endereço. */
                 st_insert(t->attr.name, t->lineno, 0, "global", "vector",
                            "integer");
-            break;
-        case vectorIdK:
-            if (st_lookup(t->attr.name, t->attr.scope) == -1 &&
-                st_lookup(t->attr.name, "global") == -1)
-                typeError(t, "Error 1: it was not declared");
-            else if (st_lookup(t->attr.name, t->attr.scope) != -1)
-                st_insert(t->attr.name, t->lineno, 0, t->attr.scope,
-                           "vector index", "integer");
-            else
-                st_insert(t->attr.name, t->lineno, 0, "global",
-                           "vector index", "integer");
             break;
         default:
             break;
@@ -205,6 +257,7 @@ void buildSymtab(TreeNode *syntaxTree)
     symtabInit(); /* built-ins input/output/HD/LCD + reset */
 
     dataUsed = 0;
+    funcCount = 0;
     traverse(syntaxTree, insertNode, nullProc);
 
     /* A janela tem 768 palavras; 128 ficam para a pilha. */
@@ -228,8 +281,28 @@ void buildSymtab(TreeNode *syntaxTree)
 }
 
 /******************* verificação de tipos *************/
+static int isVoidCall(TreeNode *e)
+{
+    return e && e->nodekind == StmtK && e->kind.stmt == callK &&
+           typeDataToExpType(lookupDeclaredType(e)) == voidK;
+}
+
+/* Chamada void só vale como comando: em expressão, o valor seria lixo. */
+static void checkValue(TreeNode *e)
+{
+    if (isVoidCall(e))
+        typeError(e, "void value used in an expression");
+}
+
 static void checkNode(TreeNode *t)
 {
+    if (t->nodekind == ExpK && t->kind.exp == OpK) {
+        checkValue(t->child[0]);
+        checkValue(t->child[1]);
+    }
+    if (t->nodekind == ExpK && t->kind.exp == vectorK)
+        checkValue(t->child[0]);
+
     switch (t->nodekind) {
     case StmtK:
         switch (t->kind.stmt) {
@@ -239,19 +312,18 @@ static void checkNode(TreeNode *t)
                 typeError(t, "Error 1: it was not declared");
             break;
         case IfK:
-            if (t->child[0]->type == integerK && t->child[1]->type == integerK)
-                typeError(t->child[0], "if test is not Boolean");
+        case whileK:
+        case returnK:
+            checkValue(t->child[0]);
             break;
-        case AssignK: {
-            if (t->child[1] &&                     /* nó existe */
-                t->child[1]->nodekind == StmtK &&
-                t->child[1]->kind.stmt == callK) {
-
-                const char *retType = lookupDeclaredType(t->child[1]);
-
-                if (typeDataToExpType(retType) == voidK)
-                    typeError(t->child[1], "assignment of void return");
-            }
+        case AssignK:
+            if (isVoidCall(t->child[1]))
+                typeError(t->child[1], "assignment of void return");
+            break;
+        case callK: {
+            TreeNode *a;
+            for (a = t->child[0]; a; a = a->sibling)
+                checkValue(a);
             break;
         }
 

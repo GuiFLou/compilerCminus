@@ -22,12 +22,8 @@
 #define TRUE 1
 #endif
 
-/* MAXRESERVED = the number of reserved words */
-#define MAXRESERVED 6
-
 extern FILE* source; /* source code text file */
 extern FILE* listing; /* listing output text file */
-extern FILE* code; /* code text file for TM simulator */
 
 typedef int TokenType;
 
@@ -44,12 +40,12 @@ typedef enum
 
 typedef enum
 {
-    IfK, whileK, AssignK, variableK, functionK, callK, returnK, numberK
+    IfK, whileK, AssignK, variableK, functionK, callK, returnK
 } StmtKind;
 
 typedef enum 
 {
-    OpK, ConstK, IdK, vectorK, vectorIdK, typeK
+    OpK, ConstK, IdK, vectorK, typeK
 } ExpKind;
 
 /* ExpType is used for type checking */
@@ -91,15 +87,11 @@ typedef struct treeNode
 /***********   Flags for tracing       ************/
 /**************************************************/
 
-extern int EchoSource;
-
 extern int TraceScan;
 
 extern int TraceParse;
 
 extern int TraceAnalyze;
-
-extern int TraceCode;
 
 extern int Error;
 

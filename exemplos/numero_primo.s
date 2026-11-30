@@ -59,10 +59,7 @@ L3:
     j    L0
 L1:
     lw   $t0,-4($fp)
-    addi $sp,$sp,-1
-    sw   $t0,0($sp)
     add  $v0,$t0,$zero
     out  $v0
-    addi $sp,$sp,1
     # END main
     hlt

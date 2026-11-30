@@ -166,11 +166,8 @@ L8:
     addi $t2,$gp,0
     add  $t3,$t2,$t0
     lw   $t1,0($t3)
-    addi $sp,$sp,-1
-    sw   $t1,0($sp)
     add  $v0,$t1,$zero
     out  $v0
-    addi $sp,$sp,1
     lw   $t0,-1($fp)
     addi $t1,$zero,1
     add  $t2,$t0,$t1

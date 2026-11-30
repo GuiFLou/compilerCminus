@@ -42,7 +42,6 @@ static const char *lcdModeReg = NULL;
 static const char *lcdIdReg = NULL;
 static int asmLabNum = 0;
 static int currentArgIndex = 0;  /* índice do parâmetro atual dentro da função */
-static int currentFunctionArgCount = 0;
 static const char *currentFunction = "global";
 static int currentFunctionEndReachable = 1;
 static int mainExitEmitted = 0;
@@ -126,6 +125,12 @@ static void allocFail(const char *what)
 {
     fprintf(stderr, "[asmgen] %s: mais de %d temporarios vivos em %s\n",
             what, NT, currentFunction);
+    exit(EXIT_FAILURE);
+}
+
+static void limitFail(const char *what, int max, const char *fun)
+{
+    fprintf(stderr, "[asmgen] mais de %d %s em %s\n", max, what, fun);
     exit(EXIT_FAILURE);
 }
 
@@ -277,7 +282,7 @@ static void collectFrame(const Quadruple *funQuad)
             if (size < 1) size = 1;
         }
         if (localCount >= MAX_LOCALS)
-            continue;
+            limitFail("variaveis locais", MAX_LOCALS, funQuad->arg2);
         frameLocalsSize += size;
         localNames[localCount] = qq->arg1;
         localOffsets[localCount] = -frameLocalsSize;
@@ -471,10 +476,11 @@ static void emitBaseAddr(FILE *o, const char *rd, const char *name)
     }
     {
         int loc = lookupMemloc(name);
-        if (loc >= 0)
-            fprintf(o, "    addi %s,$gp,%d\n", rd, loc);
-        else
-            fprintf(o, "    # base %s not found\n", name);
+        if (loc < 0) {
+            fprintf(stderr, "[asmgen] endereco de '%s' desconhecido\n", name);
+            exit(EXIT_FAILURE);
+        }
+        fprintf(o, "    addi %s,$gp,%d\n", rd, loc);
     }
 }
 
@@ -557,7 +563,7 @@ static int getFlowSuccessors(Quadruple **body, int bodyCount, int idx, int succ[
         return n;
     }
 
-    if (!strcmp(qq->op, "IFF") || !strcmp(qq->op, "BNE")) {
+    if (!strcmp(qq->op, "IFF")) {
         int target;
 
         if (idx + 1 < bodyCount)
@@ -705,8 +711,7 @@ void asmGen(Quadruple *q, const char *asmFile)
         if(!strcmp(op,"FUN")){
             fprintf(o,"%s:\n", q->arg2);   /* arg2 = nome da função */
             currentArgIndex = 0;
-            currentFunctionArgCount = countFunctionArgs(q->next);
-            paramCount = currentFunctionArgCount;
+            paramCount = countFunctionArgs(q->next);
             currentFunction = q->arg2;
             currentFunctionEndReachable = functionEndIsReachable(q);
             argBytes = 0;
@@ -720,8 +725,9 @@ void asmGen(Quadruple *q, const char *asmFile)
 
         /* ---------- Parâmetro de função: só registrar nome; acesso via $fp ---------- */
         if (!strcmp(op, "ARG")) {
-            if (currentArgIndex < MAX_PARAMS)
-                paramNames[currentArgIndex] = q->arg2;  /* arg2 = nome do parâmetro */
+            if (currentArgIndex >= MAX_PARAMS)
+                limitFail("parametros", MAX_PARAMS, currentFunction);
+            paramNames[currentArgIndex] = q->arg2;  /* arg2 = nome do parâmetro */
             currentArgIndex++;
             continue;
         }
@@ -743,16 +749,9 @@ void asmGen(Quadruple *q, const char *asmFile)
             fprintf(o, "    div  %s,%s\n", r1, r2);
             fprintf(o, "    move %s,$lo\n", rd);
         }
-        else if (!strcmp(op, "AND"))  fprintf(o, "    and  %s,%s,%s\n", rd, r1, r2);
-        else if (!strcmp(op, "OR"))   fprintf(o, "    or   %s,%s,%s\n", rd, r1, r2);
-        else if (!strcmp(op, "XOR"))  fprintf(o, "    xor  %s,%s,%s\n", rd, r1, r2);
-        else if (!strcmp(op, "SR"))   fprintf(o, "    sr   %s,%s,%s\n", rd, r1, r2);
-        else if (!strcmp(op, "SL"))   fprintf(o, "    sl   %s,%s,%s\n", rd, r1, r2);
         else if (!strcmp(op, "SLT"))  fprintf(o, "    slt  %s,%s,%s\n", rd, r1, r2);
-        else if (!strcmp(op, "NOT"))  fprintf(o, "    not  %s,%s\n", rd, r1);
-        else if (!strcmp(op, "MOVE")) fprintf(o, "    move %s,%s\n", rd, r1);
         /* Comparações: resultado 0/1 em rd */
-        else if (!strcmp(op, "EQUAL") || !strcmp(op, "EQ")) {
+        else if (!strcmp(op, "EQ")) {
             int lab = asmLabNum++;
             fprintf(o, "    sub  %s,%s,%s\n", rd, r1, r2);
             fprintf(o, "    beq  %s,$zero,.L_eq_%d\n", rd, lab);
@@ -774,34 +773,9 @@ void asmGen(Quadruple *q, const char *asmFile)
             fprintf(o, ".L_ne_%d:\n", lab + 1);
             asmLabNum++;
         }
-        else if (!strcmp(op, "LT"))   fprintf(o, "    slt  %s,%s,%s\n", rd, r1, r2);
-        else if (!strcmp(op, "GT"))   fprintf(o, "    slt  %s,%s,%s\n", rd, r2, r1);
-        else if (!strcmp(op, "LTE")) {
-            const char *tmp = scratch();
-            fprintf(o, "    slt  %s,%s,%s\n", tmp, r2, r1);
-            fprintf(o, "    addi %s,$zero,1\n", rd);
-            fprintf(o, "    sub  %s,%s,%s\n", rd, rd, tmp);
-        }
-        else if (!strcmp(op, "GTE")) {
-            const char *tmp = scratch();
-            fprintf(o, "    slt  %s,%s,%s\n", tmp, r1, r2);
-            fprintf(o, "    addi %s,$zero,1\n", rd);
-            fprintf(o, "    sub  %s,%s,%s\n", rd, rd, tmp);
-        }
-
-        /* ---------- Imediatos (I‑type) ---------- */
-        else if (!strcmp(op, "ADDI")) fprintf(o, "    addi %s,%s,%s\n", rd, r1, q->arg2);
-        else if (!strcmp(op, "ANDI")) fprintf(o, "    andi %s,%s,%s\n", rd, r1, q->arg2);
-        else if (!strcmp(op, "ORI"))  fprintf(o, "    ori  %s,%s,%s\n", rd, r1, q->arg2);
-        /* SUBI/MULI/DIVI não são comuns em MIPS‑like; se existir opcode próprio, adicione aqui. */
-
         /* ---------- Atribuição pura ---------- */
-        else if (!strcmp(op, "ASSIGN")) {
-            if (q->arg1[0] == 't' || q->arg1[0] == '$')
-                fprintf(o, "    add  %s,%s,$zero\n", rd, r1);
-            else
-                fprintf(o, "    addi %s,$zero,%s\n", rd, q->arg1);
-        }
+        else if (!strcmp(op, "ASSIGN"))
+            fprintf(o, "    addi %s,$zero,%s\n", rd, q->arg1);
 
         /* ---------- Memória ---------- */
         else if (!strcmp(op, "LOAD")) {
@@ -838,15 +812,12 @@ void asmGen(Quadruple *q, const char *asmFile)
 
         /* ---------- Controle de fluxo ---------- */
         else if (!strcmp(op, "IFF"))  fprintf(o, "    beq  %s,$zero,%s\n", r1, q->arg2);
-        else if (!strcmp(op, "BNE"))  fprintf(o, "    bne  %s,$zero,%s\n", r1, q->arg2);
         else if (!strcmp(op, "GOTO")) fprintf(o, "    j    %s\n", q->arg1);
 
         /* ---------- Funções ---------- */
         else if (!strcmp(op, "PARAM")) {
             pushArg(o, r1);
         }
-        else if(!strcmp(op,"ARGS"))
-            fprintf(o,"    # %s\n", op);
         else if(!strcmp(op,"END")) {
             fprintf(o,"    # END %s\n", currentFunction);
             if (currentFunctionEndReachable) {
@@ -857,15 +828,12 @@ void asmGen(Quadruple *q, const char *asmFile)
             currentFunction = "global";
             currentFunctionEndReachable = 1;
             currentArgIndex = 0;
-            currentFunctionArgCount = 0;
             paramCount = 0;
             argBytes = 0;
             resetFrame();
         }
         else if(!strcmp(op,"ALLOC"))
             continue;
-        else if(!strcmp(op,"NOOP"))
-            fprintf(o,"    nop\n");
         else if (!strcmp(op, "CALL"))
             emitCall(o, q, rd);
         /* IN e OUT sempre por $v0: em modo usuário o kernel entrega e lê o
@@ -877,7 +845,6 @@ void asmGen(Quadruple *q, const char *asmFile)
         else if (!strcmp(op, "CALL_O")) {
             fprintf(o, "    add  $v0,%s,$zero\n", r1);
             fprintf(o, "    out  $v0\n");
-            popArgCount(o, 1);
         }
         else if (!strcmp(op, "HDLOAD"))
             emitHdTransfer(o, r1, r2, rd, HD_CMD_LOAD);
@@ -913,9 +880,6 @@ void asmGen(Quadruple *q, const char *asmFile)
             if (!mainExitEmitted)
                 fprintf(o, "    hlt\n");
         }
-
-        /* ---------- NOP explícito ---------- */
-        else if (!strcmp(op, "NOP"))   fprintf(o, "    nop\n");
 
         /* ---------- Não reconhecido ---------- */
         else {

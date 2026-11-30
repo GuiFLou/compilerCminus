@@ -214,12 +214,6 @@ static char *genExp(TreeNode *t)
     }
 
     case vectorK: {
-        if (t->child[0] == NULL) {
-            char *dst = newTemp();
-            emit("LOAD", t->attr.name, "-", dst);
-            return dst;
-        }
-
         char *idx = genExp(t->child[0]);
         char *dst = newTemp();
         emit("LOADV", t->attr.name, idx, dst);
@@ -272,9 +266,6 @@ static char *genExp(TreeNode *t)
             emit("SUB", one, tmp, dst);
             break;
         }
-        default:
-            emit("NOOP", a, b, dst);
-            break;
         }
 
         return dst;
@@ -363,7 +354,6 @@ static void genStmt(TreeNode *t)
             }
             else if (!strcmp(t->attr.name, "output")) {
                 char *arg0 = genExp(t->child[0]);
-                emit("PARAM", arg0, "-", "-");
                 emit("CALL_O", arg0, "-", "-");
             }
             else if (isHdBuiltin(t->attr.name)) {

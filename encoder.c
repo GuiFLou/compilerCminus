@@ -24,7 +24,8 @@ extern int targetOsUser;
 #define F3 '3'
 #define FI 'I'
 
-#define MAX_LABELS 256
+/* Cobre um kernel que ocupe toda a faixa 0–3071. */
+#define MAX_LABELS 4096
 #define MAX_LABEL_LENGTH 31
 #define MAX_MNEMONIC_LENGTH 15
 #define MAX_OPERAND_LENGTH 31
@@ -512,27 +513,14 @@ static int resolveAbsoluteAddress(const char *operand, int lineNumber,
                                   long *address)
 {
     int labelAddress = findLabel(operand);
-    long parsed;
 
     if (labelAddress >= 0) {
         *address = labelAddress;
         return applyUserBase(address, lineNumber);
     }
-    if (isValidLabel(operand)) {
-        fprintf(stderr, "[encoder] label inexistente '%s' (linha %d)\n",
-                operand, lineNumber);
-        return -1;
-    }
-
-    /*
-     * Compatibilidade: números em .s antigos endereçam o corpo sem cabeçalho.
-     * O NOP inserido na palavra zero desloca esses destinos em uma palavra.
-     */
-    if (parseInteger(operand, 0, MAX_F3_ADDRESS - 1, &parsed,
-                     "endereço absoluto", lineNumber) != 0)
-        return -1;
-    *address = parsed + 1;
-    return applyUserBase(address, lineNumber);
+    fprintf(stderr, "[encoder] label inexistente '%s' (linha %d)\n",
+            operand, lineNumber);
+    return -1;
 }
 
 static int applyUserBase(long *address, int lineNumber)

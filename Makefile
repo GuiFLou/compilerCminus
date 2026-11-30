@@ -17,5 +17,7 @@ $(BIN): $(OBJ)
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(OBJ): $(wildcard *.h)
+
 clean:
 	rm -f *.o $(BIN)

@@ -25,11 +25,8 @@ L0:
     slt  $t2,$t0,$t1
     beq  $t2,$zero,L1
     lw   $t0,-2($fp)
-    addi $sp,$sp,-1
-    sw   $t0,0($sp)
     add  $v0,$t0,$zero
     out  $v0
-    addi $sp,$sp,1
     lw   $t0,-2($fp)
     lw   $t1,-3($fp)
     add  $t2,$t0,$t1

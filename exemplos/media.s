@@ -44,10 +44,7 @@ L1:
     move $t2,$lo
     sw   $t2,-8($fp)
     lw   $t0,-8($fp)
-    addi $sp,$sp,-1
-    sw   $t0,0($sp)
     add  $v0,$t0,$zero
     out  $v0
-    addi $sp,$sp,1
     # END main
     hlt

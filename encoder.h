@@ -1,4 +1,4 @@
-/* encoder.h — Interface pública do montador binário (.tm → .txt) */
+/* encoder.h — Interface pública do montador binário (.s → .txt) */
 #ifndef ENCODER_H
 #define ENCODER_H
 
@@ -11,6 +11,6 @@
  *
  * Retorna 0 em sucesso; <0 em erro de I/O ou sintaxe.
  */
-int encodeAsm(const char *srcTM, const char *dstTXT);
+int encodeAsm(const char *srcAsm, const char *dstTXT);
 
 #endif /* ENCODER_H */
