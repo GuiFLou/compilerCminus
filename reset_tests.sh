@@ -241,6 +241,11 @@ for entry in manifest.read_text().splitlines():
         size_word = 20 + 4 * ((sector - 1) // 3) + 3
         lines[size_word] = format(len(words) - 1, "032b").encode()
 
+# Palavra de cada programa: índice 0–9 nas palavras 84–93.
+# O reset devolve AREA…SORT. As palavras 94–99 ficam em zero.
+for place in range(10):
+    lines[84 + place] = format(place, "032b").encode()
+
 payload = newline.join(lines)
 if raw.endswith(b"\n"):
     payload += newline
