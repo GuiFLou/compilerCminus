@@ -258,7 +258,7 @@ Nos dois alvos o encoder:
 - desloca os labels em 1 por causa do NOP, de modo que `J`/`JAL` apontam para o endereço final;
 - monta imediatos F2 de 14 bits (−8192 a 8191), registradores em campos de 6 bits e PC que avança uma palavra por instrução.
 
-O kernel em `so/src/so.txt` sai do alvo padrão e também começa com o NOP de tamanho (`NOP 1769`) e termina em `HLT`.
+O kernel em `so/src/so.txt` sai do alvo padrão e também começa com o NOP de tamanho 3017 e termina em `HLT`.
 
 Os parâmetros e locais vivem no frame da função: `0($fp)` guarda o `$fp` anterior, `1($fp)` o `$ra`, os parâmetros ficam em offsets positivos (o último em `2($fp)`) e os locais em offsets negativos. Só as globais usam `$gp`.
 
