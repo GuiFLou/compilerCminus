@@ -121,7 +121,7 @@ A linha de comando é `./compilador [--txt] [--target=os-user] <arquivo[.cms]>`.
 
 ### Executar no processador
 
-O processador começa pela IMEM carregada de `processador/so.txt`, que é o kernel do SO. Para rodar um binário do alvo padrão sozinho, sem o SO, passe o `.txt` no parâmetro `ROM_FILE` do top-level (`Processador_GUI_MIPS`). O `fatorial` lê `n` pelo `IN` (SW[9:0], confirmado com KEY[1]) e mostra `n!` nos HEX0–HEX6; com SW = 5 o `OUT` mostra 120 e o PC para no `HLT`. Os testbenches e o comando do Icarus estão em [`../processador/README.md`](../processador/README.md).
+O processador começa pela IMEM carregada de `processador/so.txt`, que é o kernel do SO. Para rodar um binário do alvo padrão sozinho, sem o SO, passe o `.txt` no parâmetro `ROM_FILE` do top-level (`Processador_GUI_MIPS`). O `fatorial` lê `n` pelo `IN` (SW[9:0], confirmado com KEY[1]). O `OUT` privilegiado grava `out_reg` e o PC para no `HLT`; com SW = 5 esse valor é 120. Sem o kernel a tela fica no modo 0 com PID 15, então os HEX permanecem apagados: o número só acende nos modos 3, 14 e 15, para um PID de 0 a 9 que já imprimiu. Os testbenches e o comando do Icarus estão em [`../processador/README.md`](../processador/README.md).
 
 ### Resetar e recompilar os exemplos
 
